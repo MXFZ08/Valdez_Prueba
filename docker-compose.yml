@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: valdez_db
+    restart: always
+    environment:
+      POSTGRES_USER: user_valdez
+      POSTGRES_PASSWORD: password_valdez
+      POSTGRES_DB: ValdezPrueba
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user_valdez -d ValdezPrueba"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # EL SEMBRADOR (PYTHON)
+  seeder:
+    build:
+      context: .
+      dockerfile: seeder.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - .:/app # Para que lea los CSV
+
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: valdez_pgadmin
+    restart: always
+    environment:
+      PGADMIN_DEFAULT_EMAIL: moises@valdez.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80" # Entrará por http://localhost:5050
+    depends_on:
+      - db
+
+  app:
+    build: .
+    container_name: valdez_app
+    depends_on:
+      seeder:
+        condition: service_completed_successfully
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: "postgres://user_valdez:password_valdez@db:5432/ValdezPrueba?sslmode=disable"
+    volumes:
+      - ./data_sucursales:/app/data_sucursales
+
+  k6:
+    image: grafana/k6
+    container_name: valdez_benchmark
+    volumes:
+      - ./scripts:/scripts
+    entrypoint: ["k6", "run", "/scripts/benchmark.js"]
+    environment:
+      - K6_OUT=json=/scripts/results.json
+    depends_on:
+      seeder:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ./frontend
+    container_name: valdez_ui
+    ports:
+      - "3000:3000"
+    environment:
+      INTERNAL_API_URL: "http://app:8080"
+    depends_on:
+      app:
+        condition: service_started
+
+volumes:
+  postgres_data:

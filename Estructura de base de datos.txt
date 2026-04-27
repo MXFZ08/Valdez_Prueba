@@ -1,0 +1,124 @@
+ESTRUCTURA SQL
+
+--- 1. TABLAS MAESTRAS (CATÁLOGOS) ---
+
+CREATE TABLE estados (
+    id SERIAL PRIMARY KEY,
+    sigla CHAR(2) UNIQUE NOT NULL, -- Ej: 'SP', 'RJ'
+    nombre_estado VARCHAR(50) NOT NULL
+);
+
+CREATE TABLE municipios (
+    id SERIAL PRIMARY KEY,
+    nombre_municipio VARCHAR(255) NOT NULL,
+    estado_id INT REFERENCES estados(id)
+);
+
+CREATE TABLE categorias (
+    id SERIAL PRIMARY KEY,
+    nombre_categoria_pt VARCHAR(255) UNIQUE, -- product_category_name
+    nombre_categoria_en VARCHAR(255)        -- product_category_name_english
+);
+
+CREATE TABLE order_status (
+    id SERIAL PRIMARY KEY,
+    descripcion VARCHAR(50) UNIQUE NOT NULL -- delivered, shipped, etc.
+);
+
+CREATE TABLE payment_methods (
+    id SERIAL PRIMARY KEY,
+    descripcion VARCHAR(50) UNIQUE NOT NULL -- credit_card, boleto, etc.
+);
+
+--- 2. INFRAESTRUCTURA GEOGRÁFICA Y ACTORES ---
+
+-- Aplicando la decisión técnica de "Centroide" por Zip Code
+CREATE TABLE geolocalizacion (
+    zip_code_prefix INT PRIMARY KEY,
+    latitud DECIMAL(10, 8),
+    longitud DECIMAL(11, 8),
+    municipio_id INT REFERENCES municipios(id)
+);
+
+CREATE TABLE customers (
+    customer_id UUID PRIMARY KEY, -- ID único por transacción
+    customer_unique_id UUID NOT NULL, -- ID único por humano
+    zip_code_prefix INT REFERENCES geolocalizacion(zip_code_prefix),
+	municipio_id INT REFERENCES municipios(id)
+);
+
+CREATE TABLE sellers (
+    seller_id UUID PRIMARY KEY,
+    zip_code_prefix INT REFERENCES geolocalizacion(zip_code_prefix),
+    municipio_id INT REFERENCES municipios(id)
+);
+
+--- 3. PRODUCTOS ---
+
+CREATE TABLE products (
+    product_id UUID PRIMARY KEY,
+    categoria_id INT REFERENCES categorias(id),
+    product_name_length INT,
+    product_description_length INT,
+    product_photos_qty INT,
+    product_weight_g INT,
+    product_length_cm INT,
+    product_height_cm INT,
+    product_width_cm INT
+);
+
+--- 4. TRANSACCIONAL (ÓRDENES Y DETALLES) ---
+
+CREATE TABLE orders (
+    order_id UUID PRIMARY KEY,
+    customer_id UUID REFERENCES customers(customer_id),
+    status_id INT REFERENCES order_status(id),
+    purchase_timestamp TIMESTAMP NOT NULL,
+    approved_at TIMESTAMP,
+    delivered_carrier_date TIMESTAMP,
+    delivered_customer_date TIMESTAMP,
+    estimated_delivery_date TIMESTAMP
+);
+
+-- Tabla de Detalles (Items) con Llave Compuesta para IDEMPOTENCIA 
+CREATE TABLE order_details (
+    order_id UUID REFERENCES orders(order_id),
+    order_item_id INT, -- Secuencial 1, 2, 3...
+    product_id UUID REFERENCES products(product_id),
+    seller_id UUID REFERENCES sellers(seller_id),
+    shipping_limit_date TIMESTAMP,
+    price DECIMAL(12, 4) NOT NULL,
+    freight_value DECIMAL(12, 4) NOT NULL,
+    PRIMARY KEY (order_id, order_item_id)
+);
+
+-- Tabla de Pagos con Llave Compuest
+CREATE TABLE order_payments_details (
+    order_id UUID REFERENCES orders(order_id),
+    payment_sequential INT, -- 1, 2, 3...
+    payment_type_id INT REFERENCES payment_methods(id),
+    payment_installments INT,
+    payment_value DECIMAL(12, 4) NOT NULL,
+    PRIMARY KEY (order_id, payment_sequential)
+);
+
+CREATE TABLE order_reviews (
+    review_id UUID,
+    order_id UUID REFERENCES orders(order_id),
+    review_score INT CHECK (review_score BETWEEN 1 AND 5),
+    review_comment_title TEXT,
+    review_comment_message TEXT,
+    review_creation_date TIMESTAMP,
+    review_answer_timestamp TIMESTAMP,
+    PRIMARY KEY (review_id, order_id)
+);
+
+-- Índice para búsqueda de ventas por rango de fecha (Endpoint GET /ventas)
+CREATE INDEX idx_orders_purchase_timestamp ON orders (purchase_timestamp);
+
+-- Índice para filtrar por estado (Paso 4: Query conceptual)
+-- Necesitamos un índice en la tabla de sucursales/vendedores
+CREATE INDEX idx_customers_municipio ON customers (municipio_id);
+
+-- Índice para el Top de productos (Endpoint GET /ventas/top-productos)
+CREATE INDEX idx_order_details_product ON order_details (product_id);
